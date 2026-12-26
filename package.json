@@ -1,0 +1,32 @@
+{
+  "name": "sbs-vr",
+  "version": "3.0.0",
+  "type": "module",
+  "description": "VR Passthrough SBS with Snap Camera Kit Web AR Lenses for Mobile VR Headsets",
+  "main": "index.html",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "vite"
+  },
+  "keywords": [
+    "webxr",
+    "webgl",
+    "snap-camera-kit",
+    "ar-lenses",
+    "mobile-vr",
+    "google-cardboard",
+    "vr-box",
+    "sbs",
+    "side-by-side"
+  ],
+  "author": "Antigravity Spatial Studio",
+  "license": "MIT",
+  "devDependencies": {
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@snap/camera-kit": "^1.23.1"
+  }
+}

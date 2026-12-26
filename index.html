@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#090d16">
+  <meta name="theme-color" content="#06080e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>VR Passthrough SBS - Dual Mobile Headset Display</title>
@@ -13,27 +13,28 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
-  <!-- Main WebGL VR Canvas -->
+  <!-- Main High-Speed Stereoscopic WebGL Canvas -->
   <canvas id="glCanvas"></canvas>
 
-  <!-- Hidden video element for camera stream -->
+  <!-- Hidden camera video feed & Snap Camera Kit render target -->
   <video id="cameraVideo" playsinline autoplay muted></video>
+  <canvas id="snapCanvas" style="display: none;"></canvas>
 
-  <!-- Subtle screen-center divider guide line (rendered in DOM or Shader) -->
+  <!-- Physical center divider barrier guide -->
   <div id="centerDividerLine" class="center-divider-line"></div>
 
-  <!-- Minimal VR Tap Trigger (visible when HUD is hidden) -->
+  <!-- Minimal floating VR trigger (visible when HUD is hidden in headset) -->
   <div id="vrFloatingTrigger" class="vr-floating-trigger" title="Tap to open controls">
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
       <circle cx="12" cy="12" r="3"></circle>
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
     </svg>
     <span>Controls</span>
   </div>
 
-  <!-- VR Heads-Up Display (HUD) Controls -->
+  <!-- Glassmorphic Heads-Up Display (HUD) Controls -->
   <div id="hudOverlay" class="hud-overlay">
-    <!-- Top Action Bar -->
+    <!-- Top Action & Status Bar -->
     <header class="hud-header">
       <div class="brand">
         <div class="brand-logo">
@@ -45,15 +46,27 @@
           </svg>
         </div>
         <div class="brand-text">
-          <h1>VR Passthrough SBS</h1>
-          <span id="camStatusBadge" class="status-badge live">Connecting...</span>
+          <h1>VR Passthrough SBS <span class="badge-sbs">sbs-vr</span></h1>
+          <div class="status-row">
+            <span id="camStatusBadge" class="status-badge live">60 FPS Live</span>
+            <span id="snapStatusBadge" class="status-badge snap-badge">Snap Lenses: Initializing</span>
+          </div>
         </div>
       </div>
 
+      <!-- Quick Action Buttons -->
       <div class="header-actions">
+        <!-- Quick Next Lens -->
+        <button id="btnNextLens" class="btn-icon" title="Next Snap Lens (Right Arrow / Media Next)">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="5 4 15 12 5 20 5 4"></polygon>
+            <line x1="19" y1="5" x2="19" y2="19"></line>
+          </svg>
+          <span class="btn-label">Next Lens</span>
+        </button>
         <!-- Switch Camera -->
         <button id="btnFlipCam" class="btn-icon" title="Switch Camera (Back/Front/Wide)">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M23 4v6h-6"></path>
             <path d="M1 20v-6h6"></path>
             <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
@@ -63,15 +76,15 @@
 
         <!-- Rotate Stream -->
         <button id="btnRotate" class="btn-icon" title="Rotate stream 90°">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
           </svg>
           <span id="rotateLabel" class="btn-label">0°</span>
         </button>
 
         <!-- Mirror Stream -->
-        <button id="btnMirror" class="btn-icon" title="Mirror Horizontally (Flip Left/Right)">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btnMirror" class="btn-icon" title="Mirror Horizontally">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="15 3 21 3 21 9"></polyline>
             <polyline points="9 21 3 21 3 15"></polyline>
             <line x1="21" y1="3" x2="14" y2="10"></line>
@@ -82,15 +95,15 @@
 
         <!-- Flashlight / Torch -->
         <button id="btnTorch" class="btn-icon" title="Toggle Flashlight / Night Torch">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
           </svg>
           <span class="btn-label">Torch</span>
         </button>
 
-        <!-- Alignment Crosshair Guides -->
+        <!-- Optical Alignment Crosshair Guides -->
         <button id="btnGuides" class="btn-icon active" title="Toggle Optical Alignment Reticles">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="9"></circle>
             <line x1="12" y1="3" x2="12" y2="21"></line>
             <line x1="3" y1="12" x2="21" y2="12"></line>
@@ -100,15 +113,15 @@
 
         <!-- Fullscreen VR mode -->
         <button id="btnFullscreen" class="btn-primary" title="Enter Fullscreen VR mode">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path>
           </svg>
           <span>Enter VR</span>
         </button>
 
         <!-- Hide HUD -->
-        <button id="btnCloseHud" class="btn-icon" title="Hide HUD (or tap anywhere)">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+        <button id="btnCloseHud" class="btn-icon close-btn" title="Hide HUD (or tap anywhere)">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
@@ -116,9 +129,22 @@
       </div>
     </header>
 
-    <!-- Calibration Drawer / Sliders Container -->
+    <!-- Snap Camera Kit Lens Switcher Toolbar -->
+    <div id="lensToolbar" class="context-toolbar active">
+      <div class="toolbar-section lens-toolbar-section">
+        <span class="toolbar-title">AR Lenses:</span>
+        <div id="lensPillsContainer" class="lens-pills">
+          <button class="lens-pill active" data-lens-index="-1">Passthrough (No Filter)</button>
+        </div>
+      </div>
+      <div class="toolbar-hint">
+        <span>Use <strong>← / →</strong> arrow keys or Bluetooth media/volume buttons to cycle Lenses inside the headset.</span>
+      </div>
+    </div>
+
+    <!-- HUD Body & Sliders Panel (Headset Calibration) -->
     <div class="hud-body">
-      <!-- Quick Presets Bar -->
+      <!-- Quick Headset Presets -->
       <div class="presets-bar">
         <span class="presets-title">Headset Presets:</span>
         <button class="preset-chip active" data-preset="cardboard">Google Cardboard</button>
@@ -325,7 +351,7 @@
       <div class="hud-footer-info">
         <div class="info-tip">
           <span class="tip-icon">💡</span>
-          <span><strong>Quick VR Tip:</strong> Tap anywhere on screen while in your headset to toggle this menu. Look at the alignment crosshair to center each lens to your pupils.</span>
+          <span><strong>VR Gestures:</strong> Single tap screen to toggle HUD. Double tap screen to toggle optical crosshair reticles.</span>
         </div>
         <div class="camera-devices-wrapper">
           <label for="cameraSelect">Camera Lens:</label>
@@ -338,7 +364,7 @@
   <!-- Notification Banner / Toast -->
   <div id="toastNotification" class="toast-notification"></div>
 
-  <!-- Camera Permission / Info Modal (if camera is blocked or needs HTTPS) -->
+  <!-- Camera Permission / Info Modal -->
   <div id="modalNotice" class="modal-backdrop hidden">
     <div class="modal-card">
       <div class="modal-icon">📷</div>
@@ -349,12 +375,11 @@
         <button id="btnTestPattern" class="btn-secondary">Use Virtual Test Scene</button>
       </div>
       <div class="modal-help">
-        <small><strong>Note:</strong> On mobile Chrome/Safari, camera requires <code>HTTPS</code> or <code>localhost</code>. If testing over Wi-Fi, run the included <code>serve.py</code> script.</small>
+        <small><strong>Note:</strong> On mobile Chrome/Safari, camera requires <code>HTTPS</code> or <code>localhost</code>. In Android Chrome, you can enable insecure origins via <code>chrome://flags</code>.</small>
       </div>
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>
-
