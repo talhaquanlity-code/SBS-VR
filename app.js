@@ -439,7 +439,15 @@ async function ensureCameraKitSession() {
         'Creating Camera Kit session and loading lens groups'
       );
 
-      snapSession = resolvedSession;
+      if (!snapSession) {
+        snapSession = resolvedSession;
+        snapSession.events.addEventListener('error', ({ detail }) => {
+          console.error('Snap session error:', detail?.error, detail?.lens);
+          const errName = detail?.error?.name || 'LensError';
+          const errMsg = detail?.error?.message || String(detail?.error || '');
+          showToast(`Snap ${errName}: ${errMsg || 'Lens failed on camera'}`);
+        });
+      }
       const { lenses, errors } = lensResult || {};
 
       if (Array.isArray(errors) && errors.length > 0) {
@@ -455,7 +463,15 @@ async function ensureCameraKitSession() {
         cameraKit.lensRepository.cacheLensContent(snapLenses).catch(() => {});
       } else if (Array.isArray(errors) && errors.length > 0) {
         const msg = errors[0]?.message || String(errors[0]);
-        setSnapBadge(`Snap Error: ${msg}`, 'status-badge warn', `${msg} (click to retry)`);
+        if (/permission denied|\[7\]/i.test(msg)) {
+          setSnapBadge(
+            'Snap Permission Denied: Add Vercel domain & attach Lens Group to Production in Snap Portal',
+            'status-badge warn',
+            `${msg} (click to retry)`
+          );
+        } else {
+          setSnapBadge(`Snap Error: ${msg}`, 'status-badge warn', `${msg} (click to retry)`);
+        }
         showToast(`Snap Lens Error: ${msg}`);
       } else {
         setSnapBadge('Snap Lenses: 0 Found (click to retry)', 'status-badge warn', 'No lenses returned for configured group IDs');
@@ -571,6 +587,14 @@ async function selectLens(index) {
 
   const lens = snapLenses[index];
   try {
+    // Ensure the live MediaStream is attached & playing before applying a Lens
+    if (!isCameraKitActive && currentStream) {
+      await attachStreamToCameraKit(currentStream);
+    }
+    if (!snapSession.playing?.live) {
+      await snapSession.play();
+    }
+    setSnapBadge(`Loading lens: ${lens.name || index + 1}...`, 'status-badge warn');
     await snapSession.applyLens(lens);
     activeLensIndex = index;
     updateActiveLensPill();
@@ -580,7 +604,9 @@ async function selectLens(index) {
     showToast(`Lens: ${name}`);
   } catch (err) {
     console.error('Failed to apply Lens:', err);
-    showToast('Failed to load Lens');
+    const msg = err?.message || String(err);
+    setSnapBadge(`Lens Error: ${msg}`, 'status-badge warn', msg);
+    showToast(`Failed to load Lens: ${msg}`);
   }
 }
 
