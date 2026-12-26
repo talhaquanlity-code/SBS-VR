@@ -391,14 +391,14 @@ function handleResize() {
 // ==========================================================================
 // 5. SNAP CAMERA KIT WEB PIPELINE & LENS SWITCHER
 // ==========================================================================
-function withTimeout(promise, ms, label) {
-  let timerId;
-  const timeoutPromise = new Promise((_, reject) => {
-    timerId = setTimeout(() => {
-      reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`));
-    }, ms);
-  });
-  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timerId));
+function withElapsedBadge(promise, label, title = '') {
+  const startedAt = Date.now();
+  setSnapBadge(`${label}...`, 'status-badge warn', title);
+  const timerId = setInterval(() => {
+    const secs = Math.round((Date.now() - startedAt) / 1000);
+    setSnapBadge(`${label}... (${secs}s)`, 'status-badge warn', title);
+  }, 1000);
+  return promise.finally(() => clearInterval(timerId));
 }
 
 function setSnapBadge(text, className, title = '') {
@@ -420,29 +420,27 @@ async function ensureCameraKitSession() {
       }
 
       if (!cameraKit) {
-        setSnapBadge('Snap: Downloading Engine...', 'status-badge warn', 'Bootstrapping @snap/camera-kit WASM engine');
-        cameraKit = await withTimeout(
+        cameraKit = await withElapsedBadge(
           bootstrapCameraKit({ apiToken: SNAP_API_TOKEN }),
-          90000,
-          'Camera Kit SDK bootstrap'
+          'Snap: Downloading Engine',
+          'Bootstrapping @snap/camera-kit WASM engine'
         );
       }
 
-      if (!snapSession) {
-        setSnapBadge('Snap: Starting session...', 'status-badge warn', 'Creating Camera Kit session');
-        snapSession = await withTimeout(
-          cameraKit.createSession({ liveRenderTarget: snapCanvas }),
-          30000,
-          'Camera Kit session creation'
-        );
-      }
+      // Run session creation and lens group fetch in parallel
+      const sessionPromise = snapSession
+        ? Promise.resolve(snapSession)
+        : cameraKit.createSession({ liveRenderTarget: snapCanvas });
+      const lensesPromise = cameraKit.lensRepository.loadLensGroups(SNAP_LENS_GROUP_IDS);
 
-      setSnapBadge('Snap: Fetching lenses...', 'status-badge warn', 'Loading configured lens groups');
-      const { lenses, errors } = await withTimeout(
-        cameraKit.lensRepository.loadLensGroups(SNAP_LENS_GROUP_IDS),
-        30000,
-        'Loading Snap lens groups'
+      const [resolvedSession, lensResult] = await withElapsedBadge(
+        Promise.all([sessionPromise, lensesPromise]),
+        'Snap: Fetching lenses',
+        'Creating Camera Kit session and loading lens groups'
       );
+
+      snapSession = resolvedSession;
+      const { lenses, errors } = lensResult || {};
 
       if (Array.isArray(errors) && errors.length > 0) {
         console.warn('Snap loadLensGroups partial errors:', errors);
@@ -491,8 +489,8 @@ async function attachStreamToCameraKit(stream) {
     const source = createMediaStreamSource(stream, {
       cameraType: currentFacingMode === 'environment' ? 'back' : 'front'
     });
-    await withTimeout(snapSession.setSource(source), 15000, 'Setting camera source');
-    await withTimeout(snapSession.play(), 15000, 'Starting Camera Kit playback');
+    await snapSession.setSource(source);
+    await snapSession.play();
     try {
       await source.setRenderSize(1280, 720);
     } catch (sizeErr) {
