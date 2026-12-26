@@ -420,10 +420,10 @@ async function ensureCameraKitSession() {
       }
 
       if (!cameraKit) {
-        setSnapBadge('Snap: Loading SDK...', 'status-badge warn', 'Bootstrapping @snap/camera-kit');
+        setSnapBadge('Snap: Downloading Engine...', 'status-badge warn', 'Bootstrapping @snap/camera-kit WASM engine');
         cameraKit = await withTimeout(
           bootstrapCameraKit({ apiToken: SNAP_API_TOKEN }),
-          25000,
+          90000,
           'Camera Kit SDK bootstrap'
         );
       }
@@ -432,7 +432,7 @@ async function ensureCameraKitSession() {
         setSnapBadge('Snap: Starting session...', 'status-badge warn', 'Creating Camera Kit session');
         snapSession = await withTimeout(
           cameraKit.createSession({ liveRenderTarget: snapCanvas }),
-          15000,
+          30000,
           'Camera Kit session creation'
         );
       }
@@ -440,7 +440,7 @@ async function ensureCameraKitSession() {
       setSnapBadge('Snap: Fetching lenses...', 'status-badge warn', 'Loading configured lens groups');
       const { lenses, errors } = await withTimeout(
         cameraKit.lensRepository.loadLensGroups(SNAP_LENS_GROUP_IDS),
-        15000,
+        30000,
         'Loading Snap lens groups'
       );
 
@@ -453,9 +453,11 @@ async function ensureCameraKitSession() {
 
       if (snapLenses.length > 0) {
         setSnapBadge(`Snap Lenses: ${snapLenses.length} Ready`, 'status-badge snap-badge snap-active');
+        // Pre-cache lens binaries in background for instant switching on mobile
+        cameraKit.lensRepository.cacheLensContent(snapLenses).catch(() => {});
       } else if (Array.isArray(errors) && errors.length > 0) {
         const msg = errors[0]?.message || String(errors[0]);
-        setSnapBadge(`Snap Error: ${msg.slice(0, 42)}`, 'status-badge warn', `${msg} (click to retry)`);
+        setSnapBadge(`Snap Error: ${msg}`, 'status-badge warn', `${msg} (click to retry)`);
         showToast(`Snap Lens Error: ${msg}`);
       } else {
         setSnapBadge('Snap Lenses: 0 Found (click to retry)', 'status-badge warn', 'No lenses returned for configured group IDs');
@@ -466,7 +468,7 @@ async function ensureCameraKitSession() {
       console.error('Snap Camera Kit unavailable (falling back to raw passthrough):', err);
       isCameraKitActive = false;
       const msg = err?.message || String(err);
-      setSnapBadge(`Snap Error: ${msg.slice(0, 42)}`, 'status-badge warn', `${msg} (click to retry)`);
+      setSnapBadge(`Snap Error: ${msg}`, 'status-badge warn', `${msg} (click to retry)`);
       showToast(`Snap Kit Error: ${msg} — click badge to retry`);
       renderLensPills();
       return false;
@@ -501,7 +503,7 @@ async function attachStreamToCameraKit(stream) {
     console.warn('Failed to attach MediaStream to Camera Kit:', err);
     isCameraKitActive = false;
     const msg = err?.message || String(err);
-    setSnapBadge(`Snap Stream Error: ${msg.slice(0, 36)}`, 'status-badge warn', `${msg} (click to retry)`);
+    setSnapBadge(`Snap Stream Error: ${msg}`, 'status-badge warn', `${msg} (click to retry)`);
   }
 }
 
@@ -658,7 +660,7 @@ function updateTestPattern(time) {
 }
 
 // ==========================================================================
-// 7. CAMERA STREAMING (Capped at 1280x720 @ 30fps for Mobile Performance)
+// 7. CAMERA STREAMING (Auto 1080p @ 60fps with Graceful Mobile/Laptop Fallback)
 // ==========================================================================
 async function startCamera(deviceId = null) {
   if (currentStream) {
@@ -666,20 +668,34 @@ async function startCamera(deviceId = null) {
     currentStream = null;
   }
 
-  const constraints = {
-    audio: false,
-    video: {
-      width: { ideal: 1280 },
-      height: { ideal: 720 },
-      frameRate: { ideal: 30 }
-    }
-  };
+  const baseTarget = deviceId
+    ? { deviceId: { exact: deviceId } }
+    : { facingMode: { ideal: currentFacingMode } };
 
-  if (deviceId) {
-    constraints.video.deviceId = { exact: deviceId };
-  } else {
-    constraints.video.facingMode = { ideal: currentFacingMode };
-  }
+  const constraintTiers = [
+    {
+      audio: false,
+      video: {
+        ...baseTarget,
+        width: { ideal: 1920, min: 1280 },
+        height: { ideal: 1080, min: 720 },
+        frameRate: { ideal: 60, min: 30 }
+      }
+    },
+    {
+      audio: false,
+      video: {
+        ...baseTarget,
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 }
+      }
+    },
+    {
+      audio: false,
+      video: deviceId ? { deviceId: { exact: deviceId } } : true
+    }
+  ];
 
   try {
     camStatusBadge.textContent = 'Connecting...';
@@ -689,30 +705,49 @@ async function startCamera(deviceId = null) {
       throw new Error('Camera API requires HTTPS or localhost.');
     }
 
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia(constraints);
-    } catch (constraintErr) {
-      // Fallback for laptop/desktop webcams that reject facingMode or 720p@30 constraints
-      if (!deviceId && (constraintErr.name === 'OverconstrainedError' || constraintErr.name === 'NotFoundError')) {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
-      } else {
-        throw constraintErr;
+    let stream = null;
+    let lastErr = null;
+    for (const constraints of constraintTiers) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (tierErr) {
+        lastErr = tierErr;
+        if (tierErr.name === 'OverconstrainedError' || tierErr.name === 'NotFoundError') {
+          continue;
+        }
+        throw tierErr;
       }
     }
+    if (!stream) {
+      throw lastErr || new Error('Unable to access camera stream.');
+    }
+
     currentStream = stream;
     video.srcObject = stream;
     await video.play();
+
+    // Ensure metadata/dimensions are ready for accurate status display
+    if (!video.videoWidth || !video.videoHeight) {
+      await new Promise((resolve) => {
+        const onMeta = () => {
+          video.removeEventListener('loadedmetadata', onMeta);
+          resolve();
+        };
+        video.addEventListener('loadedmetadata', onMeta, { once: true });
+        setTimeout(resolve, 1500);
+      });
+    }
 
     currentVideoTrack = stream.getVideoTracks()[0];
     isUsingTestPattern = false;
     modalNotice.classList.add('hidden');
 
     const settings = currentVideoTrack.getSettings ? currentVideoTrack.getSettings() : {};
-    const actualFps = settings.frameRate ? Math.round(settings.frameRate) : 30;
-    const resText = (video.videoWidth && video.videoHeight)
-      ? `${video.videoWidth}x${video.videoHeight} @ ${actualFps}fps`
-      : '720p Live';
+    const actualW = video.videoWidth || settings.width || 1920;
+    const actualH = video.videoHeight || settings.height || 1080;
+    const actualFps = settings.frameRate ? Math.round(settings.frameRate) : 60;
+    const resText = `${actualW}x${actualH} @ ${actualFps}fps`;
 
     camStatusBadge.textContent = `${resText} (Live)`;
     camStatusBadge.className = 'status-badge live';
